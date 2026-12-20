@@ -2,7 +2,7 @@
 
 立创商城（`*.szlcsc.com`）油猴脚本：**全站自动领券**、**列表页品牌高亮+已领券筛选按钮**、**购物车凑单满减/快速加购/一键删除**。
 
-- 当前发布版本：`2026.12.20_1447`
+- 当前发布版本：`2026.12.20_1539`
 - 适用环境：Chrome / Edge + Tampermonkey（或兼容油猴扩展）
 - 脚本许可：MIT License
 - 原脚本：JLC_SHOP_TOOL 作者 Lx（MIT License）；本版本由 `ayiwanlingyi` 改写维护
@@ -12,7 +12,7 @@
 1. 先在浏览器安装 Tampermonkey 扩展。
 2. 点击下方地址安装（Tampermonkey 会自动识别 `.user.js`）：
 
-   `https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js`
+   `https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js`
 
 3. 首次安装后打开任意 `*.szlcsc.com` 页面（非购物车页）即可看到右下角「领券」按钮。
 4. 脚本已经内置 `@updateURL` / `@downloadURL` 自动更新；也可以在领券面板点击「刷新券列表」时手动检查更新（见下文）。
@@ -27,7 +27,7 @@
 
 点击「领券」打开右侧面板。面板顶部工具栏依次是：
 
-- **刷新券列表**：重新加载券列表；**同时检查脚本更新**。如有新版本，按钮文字会变为 **前往更新**，再点一次会打开更新地址（最新版 `Release/JLC_SHOP_TOOL.user.js`）。
+- **刷新券列表**：重新加载券列表；**同时检查脚本更新**。如有新版本，按钮文字会变为 **前往更新**，再点一次会打开更新地址（最新版 `JLC_SHOP_TOOL.user.js`）。
 - 可领取统计、全部领取、隐藏已领取开关；下方可按「排除类型 → 首页分类 → 门槛组合 + 实付上限」筛选。
 
 ![刷新券列表按钮位置](screenshots/02_coupon_panel_refresh.png)
@@ -38,7 +38,7 @@
 - 排除类型（商城新人 / 品牌新人 / 学生认证 / PLUS / 工业品）默认全勾，命中优先排除。
 - 首页分类按首页分类目录品牌归属判断；门槛组合按接口结果动态生成并分色（运费券置顶、大额券置底且默认不选）。
 - 「隐藏已领取」默认勾选；已领取张数独立统计，不会因隐藏已领完组合而清零。
-- 点击「全部领取」会按当前筛选领取全部未领取券；间隔随机 0.3~0.8 秒，每 20 张休息 1~3 秒。
+- 点击「全部领取」会按当前筛选领取全部未领取券；间隔随机 0.3-1 秒，每 20 张休息 1-3 秒。
 
 ### 2. 购物车凑单满减 / 快速加购 / 一键删除
 
@@ -64,16 +64,19 @@
 - 发布版脚本头部已写入自己的 `@downloadURL` / `@updateURL`，Tampermonkey 会按扩展自身周期检查更新。
 - 另外，点击领券面板的 **刷新券列表** 时会同时请求远端脚本 `@version`：
   - 远端版本更高 → 按钮文字变成 **前往更新**，日志记录 `发现新版本：...`；
-  - 再点 **前往更新** 会打开 `Release/JLC_SHOP_TOOL.user.js`（Tampermonkey 安装/更新页）；
+  - 再点 **前往更新** 会打开 `JLC_SHOP_TOOL.user.js`（Tampermonkey 安装/更新页）；
   - 未检测到更新或网络失败不影响刷新券列表。
 - 如果刚发布新版后点击未立即检测到，可能是 GitHub raw/CDN 缓存，稍等片刻再试或刷新页面。
-- 更新地址为公开仓库 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL` 的 `Release/` 目录；请保持仓库为 Public。
+- 更新地址为公开仓库 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL` 的根目录；请保持仓库为 Public。
 
-## Release 目录文件
+## 仓库根目录文件
+
+本仓库根目录即本地 `Release/` 目录的内容（不再多套一层 `Release/` 目录）：
 
 | 文件/目录 | 说明 |
 |---|---|
 | `JLC_SHOP_TOOL.user.js` | 最新发布脚本（UTF-8，已去除代码注释） |
+| `LICENSE` | MIT 许可文件 |
 | `icon.png` | 脚本图标资源 |
 | `jquery-351.js` | `@require` jQuery 3.5.1 资源 |
 | `Qmsg.js` | `@require` Qmsg 资源 |
@@ -85,7 +88,7 @@
 
 - 脚本仅在 `*.szlcsc.com` 页面运行，不收集账号密码或 Cookie；领券、购物车操作使用你当前登录态直接请求官网接口和 GitHub raw 更新地址。
 - 「全部领取」「快速加购」「一键删除」会改变账号/购物车数据；操作前请确认筛选条件与勾选状态，删除只影响已勾选行且需二次确认。
-- 立创商城页面/接口改版可能导致功能暂时失效；请下载 `Release/old/` 中旧版本或等待新版本更新。
+- 立创商城页面/接口改版可能导致功能暂时失效；请下载仓库 `old/` 中旧版本或等待新版本更新。
 - 本脚本为个人维护的第三方工具，与立创商城官方无关；使用风险自负。
 
 ## License

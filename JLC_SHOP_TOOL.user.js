@@ -1,17 +1,17 @@
 // ==UserScript==
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
-// @version      2026.12.20.1447
-// @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js
-// @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js
+// @version      2026.12.20.1539
+// @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
+// @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车凑单满减助手
 // @author       ayiwanlingyi
 // @match        https://*.szlcsc.com/*
 // @match        https://szlcsc.com/*
-// @icon         https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/icon.png
-// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/jquery-351.js
-// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/Qmsg.js
-// @resource customCSS https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/message.min.css
+// @icon         https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/icon.png
+// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/jquery-351.js
+// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Qmsg.js
+// @resource customCSS https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/message.min.css
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @grant        GM_addStyle
@@ -23,7 +23,7 @@
 (async function() {
     'use strict';
     
-    const __version = 'Version 2026.12.20_1447';
+    const __version = 'Version 2026.12.20_1539';
     
     const css = GM_getResourceText("customCSS");
     GM_addStyle(css);
@@ -53,8 +53,8 @@
     const isCartPage = () => /^https?:\/\/cart\.szlcsc\.com([\/:?#]|$)/.test(location.href);
     const isCouponSite = () => /^https?:\/\/([^/]+\.)?szlcsc\.com([\/:?#]|$)/.test(location.href);
     
-    const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js";
-    const SCRIPT_UPDATE_INSTALL_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js";
+    const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
+    const SCRIPT_UPDATE_INSTALL_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
 
 
 
@@ -64,7 +64,7 @@ const AUTO_COUPON_API = 'https://activity.szlcsc.com/activity/coupon?couponType=
 const AUTO_COUPON_GET = (uuid) => `https://activity.szlcsc.com/getCoupon/${uuid}`;
 
 const AUTO_COUPON_GAP_MIN = 300;
-const AUTO_COUPON_GAP_MAX = 800;
+const AUTO_COUPON_GAP_MAX = 1000;
 const AUTO_COUPON_REST_EVERY = 20;
 const AUTO_COUPON_REST_MIN = 1000;
 const AUTO_COUPON_REST_MAX = 3000;
@@ -438,7 +438,7 @@ const autoCouponBuildUI = () => {
     <button id="jlcCouponHandle" title="打开自动领券面板">领券</button>
     <div id="jlcCouponDrawer">
       <div class="jlc-head">
-        <span>自动领券 2026.12.20_1447</span>
+        <span>自动领券 2026.12.20_1539</span>
         <button class="jlc-close" title="收起">×</button>
       </div>
       <div class="jlc-body">

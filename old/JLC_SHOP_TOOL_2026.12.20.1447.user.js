@@ -2,16 +2,16 @@
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
 // @version      2026.12.20.1447
-// @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js
-// @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js
+// @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
+// @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车凑单满减助手
 // @author       ayiwanlingyi
 // @match        https://*.szlcsc.com/*
 // @match        https://szlcsc.com/*
-// @icon         https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/icon.png
-// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/jquery-351.js
-// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/Qmsg.js
-// @resource customCSS https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/message.min.css
+// @icon         https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/icon.png
+// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/jquery-351.js
+// @require      https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Qmsg.js
+// @resource customCSS https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/message.min.css
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @grant        GM_addStyle
@@ -53,8 +53,8 @@
     const isCartPage = () => /^https?:\/\/cart\.szlcsc\.com([\/:?#]|$)/.test(location.href);
     const isCouponSite = () => /^https?:\/\/([^/]+\.)?szlcsc\.com([\/:?#]|$)/.test(location.href);
     
-    const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js";
-    const SCRIPT_UPDATE_INSTALL_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/Release/JLC_SHOP_TOOL.user.js";
+    const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
+    const SCRIPT_UPDATE_INSTALL_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
 
 
 
