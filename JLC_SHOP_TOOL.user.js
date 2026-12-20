@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
-// @version      2026.12.20.1547
+// @version      2026.12.20.1555
 // @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车凑单满减助手
@@ -23,7 +23,7 @@
 (async function() {
     'use strict';
     
-    const __version = 'Version 2026.12.20_1547';
+    const __version = 'Version 2026.12.20_1555';
     
     const css = GM_getResourceText("customCSS");
     GM_addStyle(css);
@@ -54,7 +54,7 @@
     const isCouponSite = () => /^https?:\/\/([^/]+\.)?szlcsc\.com([\/:?#]|$)/.test(location.href);
     
     const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
-    const SCRIPT_UPDATE_INSTALL_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
+    const SCRIPT_UPDATE_INSTALL_URL = "https://github.com/ayiwanlingyi/JLC_SHOP_TOOL";
 
 
 
@@ -438,7 +438,7 @@ const autoCouponBuildUI = () => {
     <button id="jlcCouponHandle" title="打开自动领券面板">领券</button>
     <div id="jlcCouponDrawer">
       <div class="jlc-head">
-        <span>自动领券 2026.12.20_1547</span>
+        <span>自动领券 2026.12.20_1555</span>
         <button class="jlc-close" title="收起">×</button>
       </div>
       <div class="jlc-body">

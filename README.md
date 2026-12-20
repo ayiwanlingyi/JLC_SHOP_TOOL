@@ -2,7 +2,7 @@
 
 立创商城（`*.szlcsc.com`）油猴脚本：**全站自动领券**、**列表页品牌高亮+已领券筛选按钮**、**购物车凑单满减/快速加购/一键删除**。
 
-- 当前发布版本：`2026.12.20_1547`
+- 当前发布版本：`2026.12.20_1555`
 - 适用环境：Chrome / Edge + 暴力猴（Violentmonkey）或 Tampermonkey（兼容油猴扩展）
 - 脚本许可：MIT License
 - 原脚本：JLC_SHOP_TOOL 作者 Lx（MIT License）；本版本由 `ayiwanlingyi` 改写维护
@@ -29,7 +29,7 @@
 
 点击「领券」打开右侧面板。面板顶部工具栏依次是：
 
-- **刷新券列表**：重新加载券列表；**同时检查脚本更新**。如有新版本，按钮文字会变为 **前往更新**，再点一次会打开更新地址（最新版 `JLC_SHOP_TOOL.user.js`）。
+- **刷新券列表**：重新加载券列表；**同时检查脚本更新**。如有新版本，按钮文字会变为 **前往更新**，再点一次会打开 GitHub 仓库主页 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL`。
 - 可领取统计、全部领取、隐藏已领取开关；下方可按「排除类型 → 首页分类 → 门槛组合 + 实付上限」筛选。
 
 ![刷新券列表按钮位置](screenshots/02_coupon_panel_refresh.png)
@@ -66,7 +66,7 @@
 - 发布版脚本头部已写入自己的 `@downloadURL` / `@updateURL`，暴力猴 / Tampermonkey 会按扩展自身周期检查更新。
 - 另外，点击领券面板的 **刷新券列表** 时会同时请求远端脚本 `@version`：
   - 远端版本更高 → 按钮文字变成 **前往更新**，日志记录 `发现新版本：...`；
-  - 再点 **前往更新** 会打开 `JLC_SHOP_TOOL.user.js`（暴力猴 / Tampermonkey 安装/更新页）；
+  - 再点 **前往更新** 会打开 GitHub 仓库主页 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL`（可在仓库主页/README 中点击安装或更新）；
   - 未检测到更新或网络失败不影响刷新券列表。
 - 如果刚发布新版后点击未立即检测到，可能是 GitHub raw/CDN 缓存，稍等片刻再试或刷新页面。
 - 更新地址为公开仓库 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL` 的根目录；请保持仓库为 Public。
