@@ -2,17 +2,19 @@
 
 立创商城（`*.szlcsc.com`）油猴脚本：**全站自动领券**、**列表页品牌高亮+已领券筛选按钮**、**购物车凑单满减/快速加购/一键删除**。
 
-- 当前发布版本：`2026.12.20_1539`
-- 适用环境：Chrome / Edge + Tampermonkey（或兼容油猴扩展）
+- 当前发布版本：`2026.12.20_1547`
+- 适用环境：Chrome / Edge + 暴力猴（Violentmonkey）或 Tampermonkey（兼容油猴扩展）
 - 脚本许可：MIT License
 - 原脚本：JLC_SHOP_TOOL 作者 Lx（MIT License）；本版本由 `ayiwanlingyi` 改写维护
 
 ## 安装 / 更新
 
-1. 先在浏览器安装 Tampermonkey 扩展。
-2. 点击下方地址安装（Tampermonkey 会自动识别 `.user.js`）：
+1. 先在浏览器安装扩展（任选其一）：
+   - [暴力猴 Violentmonkey（Chrome 应用商店）](https://chromewebstore.google.com/detail/violentmonkey/jinjaccalgkegednnccohejagnlnfdag)
+   - 已安装 Tampermonkey 也可直接使用
+2. 点击下方脚本链接安装 / 更新（浏览器油猴扩展会自动识别 `.user.js`）：
 
-   `https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js`
+   **[点击安装 / 更新 JLC_SHOP_TOOL.user.js](https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js)**
 
 3. 首次安装后打开任意 `*.szlcsc.com` 页面（非购物车页）即可看到右下角「领券」按钮。
 4. 脚本已经内置 `@updateURL` / `@downloadURL` 自动更新；也可以在领券面板点击「刷新券列表」时手动检查更新（见下文）。
@@ -61,10 +63,10 @@
 
 ## 自动更新说明
 
-- 发布版脚本头部已写入自己的 `@downloadURL` / `@updateURL`，Tampermonkey 会按扩展自身周期检查更新。
+- 发布版脚本头部已写入自己的 `@downloadURL` / `@updateURL`，暴力猴 / Tampermonkey 会按扩展自身周期检查更新。
 - 另外，点击领券面板的 **刷新券列表** 时会同时请求远端脚本 `@version`：
   - 远端版本更高 → 按钮文字变成 **前往更新**，日志记录 `发现新版本：...`；
-  - 再点 **前往更新** 会打开 `JLC_SHOP_TOOL.user.js`（Tampermonkey 安装/更新页）；
+  - 再点 **前往更新** 会打开 `JLC_SHOP_TOOL.user.js`（暴力猴 / Tampermonkey 安装/更新页）；
   - 未检测到更新或网络失败不影响刷新券列表。
 - 如果刚发布新版后点击未立即检测到，可能是 GitHub raw/CDN 缓存，稍等片刻再试或刷新页面。
 - 更新地址为公开仓库 `https://github.com/ayiwanlingyi/JLC_SHOP_TOOL` 的根目录；请保持仓库为 Public。
