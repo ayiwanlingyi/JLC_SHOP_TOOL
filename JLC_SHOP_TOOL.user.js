@@ -448,7 +448,7 @@ const autoCouponBuildUI = () => {
           <button id="jlcClaim">全部领取</button><label class="jlc-hide-claimed"><input type="checkbox" id="jlcHideClaimed" checked><span id="jlcHideClaimedText">隐藏已领取 0 张</span></label>
         </div>
         <div class="jlc-filters">
-          <fieldset><legend>排除类型（名称匹配 + 工业品） <button type="button" id="jlcExcludeAll" class="jlc-mini">全选</button><button type="button" id="jlcExcludeClear" class="jlc-mini">取消全选</button></legend><div id="jlcExcludeFilters"></div></fieldset>
+          <fieldset><legend>排除类型（名称匹配） <button type="button" id="jlcExcludeAll" class="jlc-mini">全选</button><button type="button" id="jlcExcludeClear" class="jlc-mini">取消全选</button></legend><div id="jlcExcludeFilters"></div></fieldset>
           <fieldset><legend>首页分类 <button type="button" id="jlcCatAll" class="jlc-mini">全选</button><button type="button" id="jlcCatClear" class="jlc-mini">取消全选</button></legend><div id="jlcCatFilters"></div></fieldset>
           <fieldset><legend>门槛组合 <button type="button" id="jlcComboAll" class="jlc-mini">全选</button><button type="button" id="jlcComboClear" class="jlc-mini">取消全选</button><span class="jlc-max-pay-label">移除实付大于 <input type="text" id="jlcMaxPay" class="jlc-max-pay-input" value="50" inputmode="decimal" maxlength="3" autocomplete="off"> 的券</span></legend><div id="jlcComboFilters"><span class="jlc-sub">加载券后按实际组合显示</span></div></fieldset>
         </div>
