@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
-// @version      2026.12.24.1831
+// @version      2026.12.24.1944
 // @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车满减 + 拼团链接助手
@@ -24,7 +24,7 @@
 (async function() {
     'use strict';
     
-    const __version = 'Version 2026.12.24_1831';
+    const __version = 'Version 2026.12.24_1944';
     
     const PIN_SERVER_PROTOCOL = 'http';
     const PIN_SERVER_IP = '113.46.156.4';
