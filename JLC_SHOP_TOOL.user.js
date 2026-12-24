@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
-// @version      2026.12.20.1555
+// @version      2026.12.24.1831
 // @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
-// @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车凑单满减助手
+// @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车满减 + 拼团链接助手
 // @author       ayiwanlingyi
 // @match        https://*.szlcsc.com/*
 // @match        https://szlcsc.com/*
@@ -18,12 +18,20 @@
 // @grant        GM_getResourceText
 // @connect      szlcsc.com
 // @connect      raw.githubusercontent.com
-// @license      MIT
+// @connect      113.46.156.4
+// @license      MIT                        
 // ==/UserScript==
 (async function() {
     'use strict';
     
-    const __version = 'Version 2026.12.20_1555';
+    const __version = 'Version 2026.12.24_1831';
+    
+    const PIN_SERVER_PROTOCOL = 'http';
+    const PIN_SERVER_IP = '113.46.156.4';
+    const PIN_SERVER_PORT = '80';
+    const PIN_API_BASE = `${PIN_SERVER_PROTOCOL}://${PIN_SERVER_IP}:${PIN_SERVER_PORT}`;
+    
+    const PIN_SERVER_DATA = '20270529';
     
     const css = GM_getResourceText("customCSS");
     GM_addStyle(css);
@@ -36,25 +44,72 @@
     
     const sleep = (timeout) => new Promise((resolve) => setTimeout(() => resolve(true), timeout));
     
-    const getAjax = (url, timeout = 0) => new Promise((resolve, reject) => {
+    const GET_AJAX_TIMEOUT = 10000;
+    const getAjax = (url, timeout = GET_AJAX_TIMEOUT) => new Promise((resolve, reject) => {
         const req = {
             url,
             method: 'GET',
+            timeout: timeout > 0 ? timeout : GET_AJAX_TIMEOUT,
             onload: (r) => resolve(r.response),
-            onerror: (err) => reject(err)
+            onerror: () => reject(new Error('网络错误')),
+            ontimeout: () => reject(new Error('请求超时'))
         };
-        if (timeout > 0) {
-            req.timeout = timeout;
-            req.ontimeout = () => reject(new Error('请求超时'));
-        }
         GM_xmlhttpRequest(req);
     });
+    
+    let _pinIdCache = null;
+    
+    const pinGetId = async () => {
+        if (_pinIdCache) return _pinIdCache;
+        
+        let code = String(window.customerCode || '');
+        if (!code) {
+            const m = document.cookie.match(/(?:^|;\s*)isLoginCustomerFlag=([^;]*)/);
+            code = m ? decodeURIComponent(m[1]) : '';
+        }
+        if (!code) throw new Error('未获取到客户编码');
+        const bytes = new TextEncoder().encode(code);
+        const hash = await crypto.subtle.digest('SHA-256', bytes);
+        _pinIdCache = Array.from(new Uint8Array(hash))
+            .map(b => b.toString(16).padStart(2, '0')).join('');
+        return _pinIdCache;
+    };
+    
+    const pinRequest = (method, path, body) => new Promise((resolve, reject) => {
+        const opt = {
+            url: PIN_API_BASE + path,
+            method,
+            timeout: 10000,
+            onload: (r) => {
+                let text = (r.responseText || '').trim();
+                if (!text) { resolve(null); return; }   
+                try { resolve(JSON.parse(text)); }
+                catch (e) { reject(new Error('响应非JSON: ' + text.slice(0, 80))); }
+            },
+            onerror: () => reject(new Error('网络错误')),
+            ontimeout: () => reject(new Error('请求超时'))
+        };
+        if (body !== undefined) {
+            opt.headers = { 'Content-Type': 'application/json' };
+            opt.data = JSON.stringify(body);
+        }
+        GM_xmlhttpRequest(opt);
+    });
+    const pinApi = {
+        submit: (id, type, text) => pinRequest('POST', '/api/submit',
+            text ? { id, type, text } : { id, type }),
+        name: (id) => pinRequest('GET', '/api/name?id=' + encodeURIComponent(id)),
+        list: (name, id) => pinRequest('GET', '/api/list?name=' + encodeURIComponent(name) + '&id=' + encodeURIComponent(id)),
+        check: (id, msg_id, success) => pinRequest('POST', '/api/check', { id, msg_id, success })
+    };
+
     
     const isCartPage = () => /^https?:\/\/cart\.szlcsc\.com([\/:?#]|$)/.test(location.href);
     const isCouponSite = () => /^https?:\/\/([^/]+\.)?szlcsc\.com([\/:?#]|$)/.test(location.href);
     
     const SCRIPT_UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js";
     const SCRIPT_UPDATE_INSTALL_URL = "https://github.com/ayiwanlingyi/JLC_SHOP_TOOL";
+    const SCRIPT_UPDATE_SHA256_URL = "https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/checksums.txt";
 
 
 
@@ -68,12 +123,42 @@ const AUTO_COUPON_GAP_MAX = 1000;
 const AUTO_COUPON_REST_EVERY = 20;
 const AUTO_COUPON_REST_MIN = 1000;
 const AUTO_COUPON_REST_MAX = 3000;
-const autoCouponState = { list: [], claimed: {}, loaded: false, fetching: false, fetched: false, notifyOnLoad: false };
+const autoCouponState = { list: [], claimed: {}, loaded: false, fetching: false, fetched: false, notifyOnLoad: false, claimRunning: false, claimStop: false };
 
 
 const autoCouponUpdateState = { available: false, checking: false, latest: '', checkUrl: '', installUrl: '' };
 const autoCouponVersionText = () => String(__version || '').replace(/^Version\s+/, '');
 const autoCouponVersionParts = (value) => String(value || '').replace(/^Version\s+/i, '').split(/[^0-9]+/).filter(Boolean).map(Number);
+
+const autoCouponVersionDate = () => {
+    const p = autoCouponVersionParts(__version);
+    if (p.length < 4) return null;
+    const [y, mo, d, hm] = p;
+    const hh = Math.floor(hm / 100), mm = hm % 100;
+    if (!(y >= 2000 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh <= 23 && mm <= 59)) return null;
+    const dt = new Date(y, mo - 1, d, hh, mm, 0, 0);
+    return isNaN(dt.getTime()) ? null : dt;
+};
+const autoCouponDaysSinceUpdate = () => {
+    const dt = autoCouponVersionDate();
+    if (!dt) return null;
+    const now = new Date();
+    const day0 = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    const day1 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.max(0, Math.floor((day1 - day0) / 86400000));
+};
+const autoCouponVersionStatusText = () => {
+    if (autoCouponUpdateState.available) return '发现新版，请点击「刷新」前往更新';
+    const days = autoCouponDaysSinceUpdate();
+    if (days === null) return '当前已是最新版本';
+    return days === 0 ? '当前已是最新版本，今天刚更新' : `当前已是最新版本，距离上次更新已过 ${days} 天`;
+};
+const autoCouponUpdateVersionStatus = () => {
+    const $el = $('#jlcVersionStatus');
+    if (!$el.length) return;
+    $el.text(autoCouponVersionStatusText());
+    $el.toggleClass('jlc-update-available', !!autoCouponUpdateState.available);
+};
 const autoCouponCompareVersion = (a, b) => {
     const pa = autoCouponVersionParts(a), pb = autoCouponVersionParts(b);
     const len = Math.max(pa.length, pb.length);
@@ -89,12 +174,14 @@ const autoCouponExtractRemoteVersion = (text) => {
 };
 const autoCouponUpdateRefreshButton = () => {
     const $btn = $('#jlcRefresh');
-    if (!$btn.length || $btn.prop('disabled')) return;
-    if (autoCouponUpdateState.available) {
-        $btn.text('前往更新').attr('title', `发现新版本 ${autoCouponUpdateState.latest}，点击前往更新`);
-    } else {
-        $btn.text('刷新券列表').removeAttr('title');
+    if ($btn.length && !$btn.prop('disabled')) {
+        if (autoCouponUpdateState.available) {
+            $btn.text('前往更新').attr('title', `发现新版，请点击「刷新」前往更新（${autoCouponUpdateState.latest}）`);
+        } else {
+            $btn.text('刷新券列表').removeAttr('title');
+        }
     }
+    autoCouponUpdateVersionStatus();
 };
 const autoCouponOpenUpdate = () => {
     const url = autoCouponUpdateState.installUrl || SCRIPT_UPDATE_INSTALL_URL || autoCouponUpdateState.checkUrl || SCRIPT_UPDATE_CHECK_URL;
@@ -120,6 +207,21 @@ const autoCouponCheckUpdate = async () => {
     try {
         const sep = checkUrl.includes('?') ? '&' : '?';
         const remoteText = await getAjax(`${checkUrl}${sep}_t=${Date.now()}`, 8000);
+        if (SCRIPT_UPDATE_SHA256_URL) {
+            
+            const sepH = SCRIPT_UPDATE_SHA256_URL.includes('?') ? '&' : '?';
+            const csText = await getAjax(`${SCRIPT_UPDATE_SHA256_URL}${sepH}_t=${Date.now()}`, 8000);
+            const fileName = String(checkUrl.split('?')[0].split('/').pop() || '');
+            let expected = '';
+            for (const line of String(csText || '').split(/\r?\n/)) {
+                const m = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+                if (m && m[2].trim() === fileName) { expected = m[1].toLowerCase(); break; }
+            }
+            if (!expected) throw new Error('checksums.txt 中未找到脚本哈希，拒绝更新');
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(remoteText));
+            const actual = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+            if (actual !== expected) throw new Error('远端脚本 SHA-256 校验失败，拒绝更新');
+        }
         const remoteVersion = autoCouponExtractRemoteVersion(remoteText);
         if (!remoteVersion) throw new Error('远端脚本缺少 @version');
         if (autoCouponCompareVersion(remoteVersion, __version) > 0) {
@@ -127,7 +229,7 @@ const autoCouponCheckUpdate = async () => {
             autoCouponUpdateState.latest = remoteVersion;
             autoCouponUpdateState.checkUrl = checkUrl;
             autoCouponUpdateState.installUrl = SCRIPT_UPDATE_INSTALL_URL || checkUrl;
-            autoCouponLog(`发现新版本：${remoteVersion}（当前 ${autoCouponVersionText()}），点击「前往更新」`);
+            autoCouponLog(`发现新版本：${remoteVersion}（当前 ${autoCouponVersionText()}），点击「刷新」前往更新`);
             autoCouponUpdateRefreshButton();
         }
     } catch (e) {
@@ -336,11 +438,15 @@ const autoCouponStyle = `
 #jlcCouponHandle:hover{background:#0082c8;}
 .jlc-head{padding:14px 16px;background:#f5f7fa;border-bottom:1px solid #e8e8e8;
   display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:15px;}
+.jlc-head .jlc-version-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jlc-head .jlc-version-status.jlc-update-available{color:#b45309;}
 .jlc-head .jlc-close{cursor:pointer;border:none;background:transparent;font-size:20px;line-height:1;color:#666;}
 .jlc-body{flex:1;overflow:auto;padding:12px 16px;}
 .jlc-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;}
 .jlc-toolbar button{border:none;border-radius:4px;padding:7px 12px;cursor:pointer;color:#fff;background:#0093e6;}
 .jlc-toolbar button:disabled{background:#c9ced4;color:#fff;cursor:default;}
+.jlc-toolbar button.jlc-stop{background:#dc2626;}
+.jlc-toolbar button.jlc-stop:hover{background:#b91c1c;}
 .jlc-toolbar .jlc-stat{font-size:12px;color:#0f766e;font-weight:600;white-space:nowrap;}
 .jlc-toolbar input[type="checkbox"]{width:auto;padding:0;margin:0 3px 0 0;border:0;vertical-align:middle;cursor:pointer;}
 .jlc-toolbar .jlc-hide-claimed{font-size:12px;color:#374151;cursor:pointer;white-space:nowrap;user-select:none;}
@@ -438,7 +544,7 @@ const autoCouponBuildUI = () => {
     <button id="jlcCouponHandle" title="打开自动领券面板">领券</button>
     <div id="jlcCouponDrawer">
       <div class="jlc-head">
-        <span>自动领券 2026.12.20_1555</span>
+        <span id="jlcVersionStatus" class="jlc-version-status"></span>
         <button class="jlc-close" title="收起">×</button>
       </div>
       <div class="jlc-body">
@@ -456,6 +562,7 @@ const autoCouponBuildUI = () => {
         <div id="jlcLog"></div>
       </div>
     </div>`);
+    autoCouponUpdateVersionStatus();
 
     $('#jlcCouponHandle').on('click', () => {
         $('#jlcCouponDrawer').addClass('jlc-open');
@@ -476,7 +583,16 @@ const autoCouponBuildUI = () => {
         autoCouponLoad(true);
         autoCouponCheckUpdate();
     });
-    $('#jlcClaim').on('click', autoCouponClaim);
+    $('#jlcClaim').on('click', () => {
+        if (autoCouponState.claimRunning) {
+            if (!autoCouponState.claimStop) {
+                autoCouponState.claimStop = true;
+                autoCouponLog('已点击「停止领取」，当前请求结束后停止');
+            }
+            return;
+        }
+        autoCouponClaim();
+    });
     $('#jlcHideClaimed').on('change', () => {
         autoCouponBuildCombos();
         autoCouponRender();
@@ -614,25 +730,34 @@ const autoCouponRender = () => {
     const hideClaimed = $('#jlcHideClaimed').prop('checked');
     const shown = hideClaimed ? list.filter(c => !couponIsReceived(c)) : list;
     const $list = $('#jlcCouponList');
+    $list.empty();
     if (!shown.length) {
-        $list.html('<div class="jlc-sub">' +
-            (hideClaimed && list.length ? `已隐藏 ${list.length} 张已领取券，没有未领取的券` : '没有符合条件的券') + '</div>');
+        $('<div class="jlc-sub">')
+            .text(hideClaimed && list.length ? `已隐藏 ${list.length} 张已领取券，没有未领取的券` : '没有符合条件的券')
+            .appendTo($list);
         return;
     }
-    $list.html(shown.map(c => {
+    
+    shown.forEach(c => {
         const combo = couponComboOf(c);
         const color = couponComboColor(combo);
         const got = couponIsReceived(c);
         const tag = combo === 'none' ? (c.minOrderMoney + '-' + c.couponAmount) : combo;
-        return `<div class="jlc-item" style="background:${color}" data-uuid="${c.uuid}">` +
-            `<div class="jlc-meta"><div class="jlc-name">${c.couponName || ''}` +
-            `<span class="jlc-tag">${tag}</span>` +
-            couponExcludeTypes(c).map(t => `<span class="jlc-tag">${t}</span>`).join('') + `</div>` +
-            `<div class="jlc-sub">${couponPartitionNames[c.partition] || c.partition} · ` +
-            `满${c.minOrderMoney}减${c.couponAmount} · ${couponHomeCatText(c)}</div></div>` +
-            `<button class="jlc-btn" data-uuid="${c.uuid}" ${got ? 'disabled' : ''}>` +
-            `${got ? '已领取' : '领这张'}</button></div>`;
-    }).join(''));
+        const $item = $('<div class="jlc-item">').attr('data-uuid', c.uuid).css('background', color);
+        const $meta = $('<div class="jlc-meta">').appendTo($item);
+        const $name = $('<div class="jlc-name">').text(c.couponName || '').appendTo($meta);
+        $('<span class="jlc-tag">').text(tag).appendTo($name);
+        couponExcludeTypes(c).forEach(t => $('<span class="jlc-tag">').text(t).appendTo($name));
+        $('<div class="jlc-sub">')
+            .text(`${couponPartitionNames[c.partition] || c.partition} · 满${c.minOrderMoney}减${c.couponAmount} · ${couponHomeCatText(c)}`)
+            .appendTo($meta);
+        $('<button class="jlc-btn">')
+            .attr('data-uuid', c.uuid)
+            .prop('disabled', got)
+            .text(got ? '已领取' : '领这张')
+            .appendTo($item);
+        $list.append($item);
+    });
     $list.find('.jlc-btn:not(:disabled)').off('click').on('click', function () {
         autoCouponClaimOne($(this).data('uuid'));
     });
@@ -646,11 +771,12 @@ const autoCouponClaimOne = async (uuid) => {
         autoCouponLog(`跳过排除类型，不领取：${c.couponName}`);
         return false;
     }
+    let ok = false;
     try {
         const res = await getAjax(AUTO_COUPON_GET(uuid));
         let data;
         try { data = JSON.parse(res); } catch (e) { data = { result: res }; }
-        const ok = data.result === 'success' || data.ok === true || data.code === 200;
+        ok = data.result === 'success' || data.ok === true || data.code === 200;
         if (ok) {
             autoCouponState.claimed[uuid] = true;
             autoCouponLog(`成功：${c.couponName}`);
@@ -665,54 +791,99 @@ const autoCouponClaimOne = async (uuid) => {
         Qmsg.error('领券请求异常');
     }
     autoCouponRender();
-    return true;
+    return ok;
+};
+
+const autoCouponSetClaimButton = (running) => {
+    const $btn = $('#jlcClaim');
+    if (!$btn.length) return;
+    if (running) {
+        $btn.prop('disabled', false).text('停止领取').addClass('jlc-stop');
+    } else {
+        $btn.prop('disabled', false).text('全部领取').removeClass('jlc-stop');
+    }
+};
+
+
+const autoCouponClaimWait = async (ms) => {
+    const end = Date.now() + ms;
+    while (!autoCouponState.claimStop && Date.now() < end) {
+        await sleep(Math.min(100, Math.max(0, end - Date.now())));
+    }
 };
 
 const autoCouponClaim = async () => {
-    const $btn = $('#jlcClaim');
-    if ($btn.prop('disabled')) return;
+    if (autoCouponState.claimRunning) return;
+    autoCouponState.claimRunning = true;
+    autoCouponState.claimStop = false;
     
-    $btn.prop('disabled', true).text('领取中...');
+    autoCouponSetClaimButton(true);
     let okCount = 0;
     let attempt = 0;
+    let stopped = false;
     try {
         
         await autoCouponRefreshStatus();
-
-        
-        const targets = autoCouponFiltered().filter(c => !couponIsReceived(c));
-        if (!targets.length) {
-            Qmsg.warning('没有符合条件的未领取券');
-            return;
-        }
-        autoCouponLog(`符合未领取条件 ${targets.length} 张，本次全部领取`);
-        autoCouponRender();
-
-        for (let c of targets) {
+        if (autoCouponState.claimStop) {
+            stopped = true;
+        } else {
             
-            if (couponIsReceived(c)) {
-                autoCouponLog(`跳过已领：${c.couponName}`);
-                continue;
+            const targets = autoCouponFiltered().filter(c => !couponIsReceived(c));
+            if (!targets.length) {
+                Qmsg.warning('没有符合条件的未领取券');
+                return;
             }
-            attempt++;
-            if (await autoCouponClaimOne(c.uuid)) okCount++;
+            autoCouponLog(`符合未领取条件 ${targets.length} 张，本次全部领取`);
+            autoCouponRender();
 
-            
-            if (attempt % AUTO_COUPON_REST_EVERY === 0 && attempt < targets.length) {
-                const rest = autoCouponRandom(AUTO_COUPON_REST_MIN, AUTO_COUPON_REST_MAX);
-                autoCouponLog(`已领 ${attempt} 张，休息 ${(rest / 1000).toFixed(1)} 秒`);
-                await sleep(rest);
-                await autoCouponMimicPageTurn(attempt / AUTO_COUPON_REST_EVERY);
-            } else {
+            for (let c of targets) {
+                if (autoCouponState.claimStop) {
+                    stopped = true;
+                    autoCouponLog('已停止领取，不再领取后续优惠券');
+                    break;
+                }
                 
-                const gap = autoCouponRandom(AUTO_COUPON_GAP_MIN, AUTO_COUPON_GAP_MAX);
-                await sleep(gap);
+                if (couponIsReceived(c)) {
+                    autoCouponLog(`跳过已领：${c.couponName}`);
+                    continue;
+                }
+                attempt++;
+                if (await autoCouponClaimOne(c.uuid)) okCount++;
+                if (autoCouponState.claimStop) {
+                    stopped = true;
+                    autoCouponLog('已停止领取，不再领取后续优惠券');
+                    break;
+                }
+
+                
+                if (attempt % AUTO_COUPON_REST_EVERY === 0 && attempt < targets.length) {
+                    const rest = autoCouponRandom(AUTO_COUPON_REST_MIN, AUTO_COUPON_REST_MAX);
+                    autoCouponLog(`已领 ${attempt} 张，休息 ${(rest / 1000).toFixed(1)} 秒`);
+                    await autoCouponClaimWait(rest);
+                    if (autoCouponState.claimStop) {
+                        stopped = true;
+                        autoCouponLog('已停止领取，不再领取后续优惠券');
+                        break;
+                    }
+                    await autoCouponMimicPageTurn(attempt / AUTO_COUPON_REST_EVERY);
+                } else {
+                    
+                    const gap = autoCouponRandom(AUTO_COUPON_GAP_MIN, AUTO_COUPON_GAP_MAX);
+                    await autoCouponClaimWait(gap);
+                }
             }
         }
-        autoCouponLog(`本次结束：尝试 ${attempt} 张，成功 ${okCount} 张`);
-        Qmsg.success(`本次领取 ${okCount} 张`);
+        const stopFlag = stopped || autoCouponState.claimStop;
+        autoCouponLog(`本次结束：尝试 ${attempt} 张，成功 ${okCount} 张${stopFlag ? '（已手动停止）' : ''}`);
+        if (okCount > 0) {
+            Qmsg.success(`本次领取 ${okCount} 张`);
+        } else {
+            Qmsg.warning(`本次领取 ${okCount} 张`);
+        }
     } finally {
-        $btn.prop('disabled', false).text('全部领取');
+        autoCouponState.claimRunning = false;
+        autoCouponState.claimStop = false;
+        autoCouponSetClaimButton(false);
     }
 };
 
@@ -1397,19 +1568,90 @@ const cartDealClose = () => {
     panel.style.display = 'none';
 };
 
+
+const jlcCartButtonsLayout = () => {
+    if (!isCartPage()) return;
+    const pinBtn = document.getElementById('jlcPinBtn');
+    const quickBar = document.getElementById('jlcCartQuickBar');
+    const dealBtn = document.getElementById('jlcCartDealBtn');
+    if (!pinBtn || !quickBar || !dealBtn) return;
+    
+    let anchor = null;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+        const t = (node.textContent || '').trim();
+        if (t.indexOf('已选中') >= 0 && t.length < 30) {
+            anchor = node.parentElement;
+            break;
+        }
+    }
+    if (!anchor) return;
+    const r = anchor.getBoundingClientRect();
+    const gap = 16;                       
+    const pinW = pinBtn.getBoundingClientRect().width || 78;
+    const startX = r.right + gap;
+    pinBtn.parentElement.style.left = startX + 'px';   
+    quickBar.style.left = (startX + pinW + 8) + 'px';  
+    
+    const quickRight = (startX + pinW + 8) + quickBar.getBoundingClientRect().width;
+    dealBtn.style.left = (quickRight + pinW) + 'px';
+};
+
 const cartDealBuildUI = () => {
     if (document.getElementById('jlcCartDealApp')) return;
     const style = document.createElement('style');
     style.id = 'jlcCartDealStyle';
     style.textContent = `
 #jlcCartDealApp{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2937}
-#jlcCartDealBtn{position:fixed;right:18px;bottom:150px;z-index:2147483000;display:flex;align-items:center;gap:6px;padding:9px 12px;border-radius:22px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 6px 20px rgba(37,99,235,.35);user-select:none;border:2px solid #fff}
+#jlcCartBtns{position:fixed;left:0;bottom:16px;z-index:2147483600;display:flex;align-items:center;gap:8px}
+#jlcCartDealBtn{position:fixed;left:0;bottom:16px;z-index:2147483600;display:flex;align-items:center;gap:6px;padding:9px 12px;border-radius:22px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 6px 20px rgba(37,99,235,.35);user-select:none;border:none}
+#jlcPinBtn{display:flex;align-items:center;gap:6px;padding:9px 12px;border-radius:22px;background:linear-gradient(135deg,#0891b2,#0e7490);color:#fff;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 6px 20px rgba(8,145,178,.35);user-select:none;border:none}
+#jlcPinBtn:hover{filter:brightness(1.05)}
+.jlc-pin-btn-icon{display:inline-flex;width:18px;height:18px;border-radius:50%;background:#fff;color:#0e7490;align-items:center;justify-content:center;font-size:11px;font-weight:800}
 #jlcCartDealBtn:hover{filter:brightness(1.05)}
 .jlc-cd-btn-icon{display:inline-flex;width:18px;height:18px;border-radius:50%;background:#fff;color:#1d4ed8;align-items:center;justify-content:center;font-size:12px;font-weight:800}
 .jlc-cd-badge{padding:2px 7px;border-radius:10px;background:rgba(255,255,255,.2);font-size:11px;font-weight:500;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jlc-cd-badge.ok{background:#dcfce7;color:#166534}
 .jlc-cd-badge.warn{background:#fef3c7;color:#92400e}
-#jlcCartDealPanel{position:fixed;right:18px;bottom:196px;z-index:2147483000;width:372px;max-width:calc(100vw - 24px);max-height:min(calc(100vh - 216px),680px);background:#fff;border-radius:14px;box-shadow:0 12px 40px rgba(15,23,42,.22);display:none;flex-direction:column;overflow:hidden;border:1px solid #e5e7eb}
+#jlcCartDealPanel{position:fixed;right:18px;bottom:138px;z-index:2147483000;width:372px;max-width:calc(100vw - 24px);max-height:min(calc(100vh - 158px),740px);background:#fff;border-radius:14px;box-shadow:0 12px 40px rgba(15,23,42,.22);display:none;flex-direction:column;overflow:hidden;border:1px solid #e5e7eb}
+#jlcPinPanel{position:fixed;inset:0;z-index:2147483500;background:rgba(15,23,42,.48);display:none;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;backdrop-filter:blur(2px)}
+#jlcPinPanel.open{display:flex}
+.jlc-pin-dialog{width:900px;max-width:calc(100vw - 28px);height:75vh;max-height:75vh;background:#fff;border-radius:16px;box-shadow:0 24px 70px rgba(15,23,42,.35);display:flex;flex-direction:column;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2937}
+.jlc-pin-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;background:linear-gradient(135deg,#ecfeff,#fff);border-bottom:1px solid #e5e7eb;flex-shrink:0}
+.jlc-pin-head-left{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.jlc-pin-title{font-size:16px;font-weight:700;color:#0e7490;white-space:nowrap}
+.jlc-pin-notice{font-size:11px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:3px 8px;line-height:1.4}
+.jlc-pin-notice em{color:#dc2626;font-style:normal;font-weight:700}
+.jlc-pin-x{width:28px;height:28px;border-radius:50%;border:1px solid #cffafe;background:#fff;color:#0e7490;font-size:18px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.jlc-pin-head-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.jlc-pin-remain{font-size:11px;color:#475569;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;padding:3px 8px;white-space:nowrap}
+.jlc-pin-remain b{font-size:18px;font-weight:800;color:#0891b2;padding:0 2px}
+.jlc-pin-remain.low b{color:#dc2626}
+.jlc-pin-toolbar{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid #e5e7eb;flex-shrink:0;flex-wrap:wrap}
+.jlc-pin-toolbar label{font-size:12px;color:#4b5563;font-weight:600}
+.jlc-pin-select{padding:5px 9px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;min-width:260px;max-width:420px;background:#fff;color:#111827;cursor:pointer}
+.jlc-pin-stats{margin-left:auto;font-size:12px;color:#4b5563;font-weight:600;white-space:nowrap}
+.jlc-pin-stats b{font-size:18px;color:#dc2626;font-weight:800;padding:0 2px}
+.jlc-pin-body{padding:8px 16px;overflow-y:auto;flex:1;font-size:12px}
+.jlc-pin-list{display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start}
+.jlc-pin-item{display:inline-flex;align-items:center;justify-content:center;min-width:42px;height:30px;padding:0 9px;border:1px solid #bae6fd;border-radius:7px;background:#f0f9ff;color:#0369a1;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
+.jlc-pin-item:hover{background:#e0f2fe;border-color:#7dd3fc}
+.jlc-pin-item.mine{border-color:#fca5a5;background:#fef2f2;color:#dc2626}
+.jlc-pin-item.mine:hover{background:#fee2e2;border-color:#f87171}
+.jlc-pin-empty{padding:24px 8px;text-align:center;color:#9ca3af;font-size:13px}
+.jlc-pin-foot{padding:10px 16px 12px;border-top:1px solid #e5e7eb;background:#fafafa;flex-shrink:0}
+.jlc-pin-foot-label{display:block;font-size:12px;color:#4b5563;font-weight:600;margin-bottom:5px}
+.jlc-pin-input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;background:#fff;color:#111827;resize:vertical;min-height:38px;max-height:90px}
+.jlc-pin-foot-row{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px}
+.jlc-pin-submit{padding:7px 18px;border:none;border-radius:7px;background:linear-gradient(135deg,#0891b2,#0e7490);color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.jlc-pin-submit:hover{filter:brightness(1.05)}
+.jlc-pin-cancel{padding:7px 18px;border:1px solid #d1d5db;border-radius:7px;background:#fff;color:#4b5563;font-size:13px;cursor:pointer}
+.jlc-pin-del{padding:7px 18px;border:1px solid #fdba74;border-radius:7px;background:#fff7ed;color:#c2410c;font-size:13px;font-weight:600;cursor:pointer}
+.jlc-pin-del:hover{background:#ffedd5}
+.jlc-pin-countdown{font-size:12px;color:#6b7280;white-space:nowrap;margin-right:auto}
+.jlc-pin-countdown.expired{color:#dc2626;font-weight:700}
+.qmsg.qmsg-wrapper{z-index:2147483647 !important}
 .jlc-cd-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:linear-gradient(135deg,#eff6ff,#fff);border-bottom:1px solid #e5e7eb}
 .jlc-cd-title{font-size:14px;font-weight:700;color:#1e3a8a}
 .jlc-cd-sub{font-size:11px;color:#6b7280;margin-top:2px}
@@ -1456,12 +1698,49 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
     const app = document.createElement('div');
     app.id = 'jlcCartDealApp';
     app.innerHTML = `
-<div id="jlcCartDealBtn" role="button" tabindex="0" title="购物车凑单满减助手">
-  <span class="jlc-cd-btn-icon">￥</span><span>凑单满减</span><span id="jlcCartDealBadge" class="jlc-cd-badge">读取中</span>
+<div id="jlcCartBtns">
+  <div id="jlcPinBtn" role="button" tabindex="0" title="查看拼团链接">
+    <span class="jlc-pin-btn-icon">团</span><span>拼团</span>
+  </div>
+  <div id="jlcCartDealBtn" role="button" tabindex="0" title="凑单满减助手">
+    <span class="jlc-cd-btn-icon">￥</span><span>凑单满减</span><span id="jlcCartDealBadge" class="jlc-cd-badge">读取中</span>
+  </div>
+</div>
+<div id="jlcPinPanel">
+  <div class="jlc-pin-dialog">
+    <div class="jlc-pin-head">
+      <div class="jlc-pin-head-left">
+        <div class="jlc-pin-title">拼团</div>
+        <div class="jlc-pin-notice">此功能会读取网页上的<em> 客户编码 加密后上传</em>，服务器无法知道真实ID，仅用于区分重复的提交</div>
+      </div>
+      <div class="jlc-pin-head-right">
+        <span id="jlcPinRemain" class="jlc-pin-remain" title="当前分钟剩余可请求次数，每分钟自动恢复">剩余 <b>-</b> 次</span>
+        <button id="jlcPinClose" class="jlc-pin-x" title="关闭">×</button>
+      </div>
+    </div>
+    <div class="jlc-pin-toolbar">
+      <label for="jlcPinSelect">名称筛选：</label>
+      <select id="jlcPinSelect" class="jlc-pin-select">
+        <option value="__refresh__">刷新</option>
+      </select>
+      <span id="jlcPinStats" class="jlc-pin-stats">72小时IP <b>8</b>　72小时ID <b>12</b></span>
+    </div>
+    <div id="jlcPinBody" class="jlc-pin-body"><div class="jlc-pin-empty">选择名称查看链接列表</div></div>
+    <div class="jlc-pin-foot">
+      <label class="jlc-pin-foot-label" for="jlcPinInput">提交网址（自动访问页面读取名称并提交）</label>
+      <textarea id="jlcPinInput" class="jlc-pin-input" placeholder="https://m.szlcsc.com/user/group-detail/index?groupCode=XXX">https://m.szlcsc.com/user/group-detail/index?groupCode=XXX</textarea>
+      <div class="jlc-pin-foot-row">
+        <button id="jlcPinDelete" class="jlc-pin-del">删除我的</button>
+        <span id="jlcPinServerCountdown" class="jlc-pin-countdown" title="服务器停机倒计时：">服务器停机倒计时：：读取中...</span>
+        <button id="jlcPinCancel" class="jlc-pin-cancel">取消</button>
+        <button id="jlcPinSubmit" class="jlc-pin-submit">提交</button>
+      </div>
+    </div>
+  </div>
 </div>
 <div id="jlcCartDealPanel">
   <div class="jlc-cd-head">
-    <div><div class="jlc-cd-title">购物车凑单满减</div><div class="jlc-cd-sub">已勾选商品 × 已领取未使用满减券</div></div>
+    <div><div class="jlc-cd-title">凑单满减</div><div class="jlc-cd-sub">已勾选商品 × 已领取未使用满减券</div></div>
     <div class="jlc-cd-actions"><button id="jlcCartDealRefresh" title="刷新">刷</button><button id="jlcCartDealClose" title="收起">×</button></div>
   </div>
   <div id="jlcCartDealBody" class="jlc-cd-body"></div>
@@ -1469,10 +1748,362 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
     document.body.appendChild(app);
 
     document.getElementById('jlcCartDealBtn').addEventListener('click', () => {
+        const pinPanel = document.getElementById('jlcPinPanel');
+        if (pinPanel) pinPanel.classList.remove('open');
         if (cartDealState.open) cartDealClose(); else cartDealOpen();
     });
     document.getElementById('jlcCartDealClose').addEventListener('click', cartDealClose);
     document.getElementById('jlcCartDealRefresh').addEventListener('click', () => cartDealLoad(true));
+
+    
+    const pinBtn = document.getElementById('jlcPinBtn');
+    const pinPanel = document.getElementById('jlcPinPanel');
+    const pinBody = document.getElementById('jlcPinBody');
+    const pinSelect = document.getElementById('jlcPinSelect');
+    const pinInput = document.getElementById('jlcPinInput');
+    const pinStats = document.getElementById('jlcPinStats');
+    const pinRemain = document.getElementById('jlcPinRemain');
+    const pinSubmitBtn = document.getElementById('jlcPinSubmit');
+    let pinRemainLeft = null;   
+    
+    const pinBeijingToday = () => {
+        const now = new Date();
+        const bj = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+        return new Date(bj.getFullYear(), bj.getMonth(), bj.getDate());
+    };
+    const pinFormatDate = (d) => {
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+    const pinParseExpireDate = () => {
+        const m = String(PIN_SERVER_DATA || '').trim().match(/^(\d{4})\D?(\d{2})\D?(\d{2})$/);
+        if (!m) return null;
+        const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+        if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+        return new Date(y, mo - 1, d, 0, 0, 0, 0);
+    };
+    const pinRenderServerCountdown = () => {
+        const el = document.getElementById('jlcPinServerCountdown');
+        if (!el) return;
+        const target = pinParseExpireDate();
+        if (!target) {
+            el.textContent = '服务器到期时间未配置';
+            el.classList.remove('expired');
+            el.title = '请检查脚本顶部 PIN_SERVER_DATA 宏（YYYYMMDD）';
+            return;
+        }
+        const today = pinBeijingToday();
+        const t = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+        const days = Math.round((t.getTime() - today.getTime()) / 86400000);
+        if (days <= 0) {
+            el.textContent = '已到期';
+            el.classList.add('expired');
+            el.title = `服务器到期日期：${pinFormatDate(target)}（已到期）`;
+        } else {
+            el.textContent = `服务器停机倒计时：${days} 天`;
+            el.classList.remove('expired');
+            el.title = `服务器到期日期：${pinFormatDate(target)}`;
+        }
+    };
+
+    
+    const pinFillStats = (obj) => {
+        if (!obj) return;
+        if (typeof obj.remain === 'number') pinRemainLeft = obj.remain;
+        if (pinStats) {
+            pinStats.innerHTML = '72小时IP <b>' + (obj.ip72 != null ? obj.ip72 : '-') +
+                '</b>　72小时ID <b>' + (obj.id72 != null ? obj.id72 : '-') + '</b>';
+        }
+        if (pinRemain) {
+            const n = obj.remain != null ? obj.remain : '-';
+            pinRemain.innerHTML = '剩余 <b>' + n + '</b> 次';
+            pinRemain.classList.toggle('low', (typeof n === 'number' && n <= 3));
+        }
+    };
+    
+    const pinConfirmIfEmpty = (action) => {
+        if (pinRemainLeft !== 0) return true;
+        return window.confirm('剩余次数不足，服务器可能不会回应，是否' + action + '？');
+    };
+    
+    
+    const pinExtractCheckSeq = (url) => {
+        const raw = String(url == null ? '' : url);
+        const m = raw.match(/^[a-z]+:\/\/([^/]+)/i);
+        if (!m) return null;
+        const host = m[1].toLowerCase();
+        const sm = host.match(/^(?:.+\.)?(\d{1,8})\.com$/);
+        if (!sm) return null;
+        const seq = Number(sm[1]);
+        return Number.isFinite(seq) && seq > 0 ? seq : null;
+    };
+    const pinRestoreMarkedHost = (url) => {
+        const raw = String(url == null ? '' : url);
+        const m = raw.match(/^([a-z]+:\/\/)([^/]+)(.*)$/i);
+        if (!m) return raw;
+        let host = m[2];
+        const lower = host.toLowerCase();
+        if (lower.indexOf('me.com') >= 0) {
+            host = host.replace(/me\.com/ig, 'szlcsc.com');
+        } else if (pinExtractCheckSeq(raw) != null) {
+            host = host.replace(/^(.*\.)?\d{1,8}(\.com)$/i, (all, prefix, suffix) =>
+                (prefix || '') + 'szlcsc' + suffix);
+        } else if (lower.indexOf('to.com') >= 0) {
+            
+            host = host.replace(/to\.com/ig, 'szlcsc.com');
+        }
+        return m[1] + host + m[3];
+    };
+
+    
+    
+    const pinRenderUrls = (items) => {
+        if (!items || !items.length) {
+            pinBody.innerHTML = '<div class="jlc-pin-empty">该名称暂无链接</div>';
+            return;
+        }
+        const wrap = document.createElement('div');
+        wrap.className = 'jlc-pin-list';
+        items.forEach((item, i) => {
+            const obj = (item && typeof item === 'object') ? item : { url: item, mine: false };
+            const realUrl = String(obj.url == null ? '' : obj.url);
+            const mine = !!obj.mine;
+            const label = mine ? '我的' : String(i + 1);
+            const a = document.createElement('a');
+            a.className = 'jlc-pin-item' + (mine ? ' mine' : '');
+            if (/^https?:\/\//i.test(realUrl)) a.href = realUrl;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.title = realUrl;
+            a.textContent = label;
+            wrap.appendChild(a);
+        });
+        pinBody.innerHTML = '';
+        pinBody.appendChild(wrap);
+    };
+    
+    const pinLoadNames = async () => {
+        pinBody.innerHTML = '<div class="jlc-pin-empty">正在拉取名称...</div>';
+        try {
+            const id = await pinGetId();
+            const data = await pinApi.name(id);
+            if (!data || !data.ok) throw new Error('查询失败');
+            pinFillStats(data);
+            pinSelect.innerHTML = '<option value="__refresh__">刷新</option>';
+            for (const n of (data.names || [])) {
+                const opt = document.createElement('option');
+                opt.value = n; opt.textContent = n;
+                pinSelect.appendChild(opt);
+            }
+            pinSelect.value = '__refresh__';
+            pinBody.innerHTML = '<div class="jlc-pin-empty">名称列表已刷新，请选择名称</div>';
+        } catch (e) {
+            pinBody.innerHTML = '<div class="jlc-pin-empty">拉取失败：' + (e.message || e) + '</div>';
+        }
+    };
+    const _pinCheckingTasks = new Set();
+    
+    const pinCheckAndReport = async (checkId, url) => {
+        const key = String(checkId) + '|' + url;
+        if (_pinCheckingTasks.has(key)) return;
+        _pinCheckingTasks.add(key);
+        try {
+            let success = false;
+            try { await getAjax(url, 8000); } catch (e) {   }
+            const codeM = url.match(/[?&](groupPurchaseOrderCode|groupCode)=([^&#]+)/i);
+            if (codeM) {
+                const code = decodeURIComponent(codeM[2]);
+                const params = ['groupPurchaseOrderCode'];
+                if (codeM[1].toLowerCase() !== 'grouppurchaseordercode') params.push('groupCode');
+                for (const p of params) {
+                    try {
+                        const api = 'https://activity.szlcsc.com/group/purchase/product/participant/get?' +
+                            p + '=' + encodeURIComponent(code);
+                        const txt = await getAjax(api, 8000);
+                        const obj = JSON.parse(txt);
+                        if (obj && obj.code === 200 && obj.result) {
+                            if (obj.result.groupPurchaseStatus === 'success') { success = true; break; }
+                            if (obj.result.groupPurchaseStatus) break;
+                        }
+                    } catch (e) {   }
+                }
+            }
+            if (!success) return;
+            const id = await pinGetId();
+            await pinApi.check(id, checkId, true);
+        } catch (e) {   }
+        finally { _pinCheckingTasks.delete(key); }
+    };
+
+    
+    const pinExtractUrl = (text) => {
+        const raw = String(text == null ? '' : text);
+        const m = raw.match(/https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]+/i);
+        if (!m) return '';
+        return m[0].replace(/[),.;!?，。；：、！？]+$/g, '');
+    };
+    
+    pinInput.addEventListener('paste', (e) => {
+        const cd = e.clipboardData || window.clipboardData;
+        if (!cd) return;
+        const url = pinExtractUrl(cd.getData('text') || '');
+        if (url) {
+            e.preventDefault();
+            pinInput.value = url;
+            Qmsg.success('已自动识别并填入拼团网址');
+        }
+    });
+    pinInput.addEventListener('blur', () => {
+        const url = pinExtractUrl(pinInput.value);
+        if (url && url !== pinInput.value) pinInput.value = url;
+    });
+
+    
+    const pinLoadList = async (name) => {
+        pinBody.innerHTML = '<div class="jlc-pin-empty">正在拉取链接...</div>';
+        try {
+            const id = await pinGetId();
+            const data = await pinApi.list(name, id);
+            if (!data || !data.ok) throw new Error('查询失败');
+            pinFillStats(data);
+            let items = Array.isArray(data.items) ? data.items : null;
+            if (!items) {
+                
+                items = (data.list || []).map(u => ({ url: u }));
+            }
+            const checkTasks = [];
+            items = items.map(item => {
+                const obj = (item && typeof item === 'object') ? Object.assign({}, item) : { url: item };
+                const rawUrl = String(obj.url == null ? '' : obj.url);
+                const host = ((rawUrl.match(/:\/\/([^/]+)/) || [])[1] || '').toLowerCase();
+                const mineByHost = host.indexOf('me.com') >= 0;
+                const seq = pinExtractCheckSeq(rawUrl);
+                const checkId = seq != null ? seq : (obj.check_id != null ? obj.check_id : null);
+                const realUrl = pinRestoreMarkedHost(rawUrl);
+                if (checkId != null) checkTasks.push({ checkId, url: realUrl });
+                obj.url = realUrl;
+                obj.mine = !!obj.mine || mineByHost;
+                return obj;
+            });
+            pinRenderUrls(items);
+            checkTasks.forEach(t => pinCheckAndReport(t.checkId, t.url));
+        } catch (e) {
+            pinBody.innerHTML = '<div class="jlc-pin-empty">拉取失败：' + (e.message || e) + '</div>';
+        }
+    };
+    
+    pinSelect.addEventListener('mousedown', () => {
+        if (pinSelect.options.length === 1 && pinSelect.value === '__refresh__') {
+            if (!pinConfirmIfEmpty('刷新')) return;
+            pinLoadNames();
+        }
+    });
+    pinSelect.addEventListener('change', () => {
+        const v = pinSelect.value;
+        if (!pinConfirmIfEmpty('刷新')) { pinSelect.value = '__refresh__'; return; }
+        if (v === '__refresh__') pinLoadNames();
+        else if (v) pinLoadList(v);
+    });
+
+    pinBtn.addEventListener('click', () => {
+        if (cartDealState.open) cartDealClose();
+        pinPanel.classList.add('open');
+        
+        pinRemainLeft = null;
+        if (pinStats) pinStats.innerHTML = '72小时IP <b>0</b>　72小时ID <b>0</b>';
+        if (pinRemain) {
+            pinRemain.innerHTML = '剩余 <b>-</b> 次';
+            pinRemain.classList.remove('low');
+        }
+        pinSelect.innerHTML = '<option value="__refresh__">刷新</option>';
+        pinBody.innerHTML = '<div class="jlc-pin-empty">选择「刷新」拉取名称列表</div>';
+        pinRenderServerCountdown();
+    });
+    pinRenderServerCountdown();
+    setInterval(pinRenderServerCountdown, 30 * 1000);
+    document.getElementById('jlcPinClose').addEventListener('click', () => { pinPanel.classList.remove('open'); });
+    document.getElementById('jlcPinCancel').addEventListener('click', () => { pinPanel.classList.remove('open'); });
+    
+    document.getElementById('jlcPinDelete').addEventListener('click', async () => {
+        if (!pinConfirmIfEmpty('删除')) return;
+        try {
+            const id = await pinGetId();
+            const data = await pinApi.submit(id, 'delete');
+            if (data && data.ok) {
+                Qmsg.success('已删除我的全部链接');
+                pinFillStats(data);
+                pinLoadNames();   
+            } else {
+                Qmsg.warning('删除失败：请求过于频繁，请稍后再试');
+            }
+        } catch (e) {
+            Qmsg.error('删除异常：' + (e.message || e));
+        }
+    });
+    pinSubmitBtn.addEventListener('click', async () => {
+        if (!pinConfirmIfEmpty('提交')) return;
+        const url = pinExtractUrl(pinInput.value || '');
+        if (!url) { Qmsg.warning('请输入有效的网址'); return; }
+        if (pinInput.value !== url) pinInput.value = url;
+        
+        const PIN_URL_PREFIXES = [
+            'https://m.szlcsc.com/user/group-detail/index?groupCode=',
+            'https://m.szlcsc.com/user/group-detail/index?groupPurchaseOrderCode='
+        ];
+        if (!PIN_URL_PREFIXES.some(p => url.startsWith(p))) {
+            Qmsg.warning('请输入正确的拼团网址（https://m.szlcsc.com/user/group-detail/index?groupCode=... 或 ?groupPurchaseOrderCode=...）');
+            return;
+        }
+        
+        let name = '';
+        let groupSuccess = false;
+        const codeM = url.match(/[?&](groupPurchaseOrderCode|groupCode)=([^&#]+)/i);
+        const codeParam = codeM ? codeM[1] : '';
+        const code = codeM ? decodeURIComponent(codeM[2]) : '';
+        if (code) {
+            const apis = [
+                'https://activity.szlcsc.com/group/purchase/product/participant/get?groupPurchaseOrderCode=' + encodeURIComponent(code)
+            ];
+            if (codeParam !== 'groupPurchaseOrderCode') {
+                apis.push('https://activity.szlcsc.com/group/purchase/product/participant/get?groupCode=' + encodeURIComponent(code));
+            }
+            for (const api of apis) {
+                try {
+                    const txt = await getAjax(api, 8000);
+                    const obj = JSON.parse(txt);
+                    if (obj && obj.code === 200 && obj.result) {
+                        if (obj.result.groupPurchaseStatus === 'success') groupSuccess = true;
+                        if (obj.result.productName) name = String(obj.result.productName).trim();
+                        if (name || obj.result.groupPurchaseStatus) break;
+                    }
+                } catch (e) {   }
+            }
+        }
+        if (groupSuccess) { Qmsg.warning('该链接已拼满，无法提交'); return; }
+        if (!name) {
+            try {
+                const html = await getAjax(url, 8000);
+                const limited = typeof html === 'string' ? html.slice(0, 512000) : '';
+                const m = limited.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+                name = m ? m[1].replace(/<[^>]+>/g, '').trim() : '';
+            } catch (e) {   }
+        }
+        if (!name) { Qmsg.warning('未能读取到页面名称，请重试'); return; }
+        try {
+            const id = await pinGetId();
+            const data = await pinApi.submit(id, 'message', name + '+ ' + url);
+            if (data && data.ok) {
+                Qmsg.success('提交成功：' + name);
+                pinFillStats(data);   
+                pinInput.value = '';
+                pinLoadNames();       
+            } else {
+                Qmsg.warning('提交失败：' + (data && data.error ? data.error : '可能已被限制，请稍后再试'));
+            }
+        } catch (e) {
+            Qmsg.error('提交异常：' + (e.message || e));
+        }
+    });
 
     
     
@@ -1487,6 +2118,12 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
     document.addEventListener('input', maybeRefresh, true);
     document.addEventListener('keydown', maybeRefresh, true);
     document.addEventListener('focusout', maybeRefresh, true);
+
+    
+    setTimeout(jlcCartButtonsLayout, 0);
+    setTimeout(jlcCartButtonsLayout, 300);
+    window.addEventListener('resize', jlcCartButtonsLayout);
+    setInterval(jlcCartButtonsLayout, 1000);
 };
 
 
@@ -1817,6 +2454,7 @@ const cartQuickDelSetTip = (text, isErr) => {
 const cartQuickDelClearTimer = () => {
     if (cartQuickDelState.timer) {
         clearTimeout(cartQuickDelState.timer);
+        clearInterval(cartQuickDelState.timer);
         cartQuickDelState.timer = 0;
     }
 };
@@ -1858,17 +2496,25 @@ const cartQuickDeleteClick = async () => {
             cartQuickDelState.busy = false;
             cartQuickDelState.armed = true;
             cartQuickDelBtnSet('armed', '<span class="jlc-cd-btn-icon" style="color:#b45309">!</span><span>确认删除 ' + selected.length + ' 行</span>', '再次点击确认删除购物车中所有已勾选的行');
-            cartQuickDelSetTip('将删除购物车中所有已勾选的行（' + selected.length + ' 行），再次点击「确认删除」后执行', false);
-            cartQuickDelState.timer = setTimeout(() => {
-                cartQuickDelState.timer = 0;
-                if (!cartQuickDelState.armed || cartQuickDelState.busy) return;
-                cartQuickDelReset();
-                cartQuickDelSetTip('已取消删除确认', false);
-                cartQuickDelState.timer = setTimeout(() => {
+            let left = 6;
+            const tipText = () => '将删除已勾选 ' + selected.length + ' 行，再次点击「确认删除」执行，' + left + ' 秒后自动取消';
+            cartQuickDelSetTip(tipText(), false);
+            cartQuickDelState.timer = setInterval(() => {
+                left--;
+                if (left <= 0) {
+                    clearInterval(cartQuickDelState.timer);
                     cartQuickDelState.timer = 0;
-                    cartQuickDelSetTip('', false);
-                }, 2500);
-            }, 6000);
+                    if (!cartQuickDelState.armed || cartQuickDelState.busy) return;
+                    cartQuickDelReset();
+                    cartQuickDelSetTip('已取消删除确认', false);
+                    cartQuickDelState.timer = setTimeout(() => {
+                        cartQuickDelState.timer = 0;
+                        cartQuickDelSetTip('', false);
+                    }, 2500);
+                } else {
+                    cartQuickDelSetTip(tipText(), false);
+                }
+            }, 1000);
         } catch (err) {
             cartQuickDelFail('读取购物车失败：' + ((err && err.message) ? err.message : String(err)));
         }
@@ -1928,15 +2574,15 @@ const cartQuickAddInit = () => {
     const style = document.createElement('style');
     style.id = 'jlcCartQuickStyle';
     style.textContent = `
-#jlcCartQuickBar{position:fixed;right:18px;bottom:104px;z-index:2147483000;display:flex;align-items:center;gap:8px}
-#jlcCartQuickBtn,#jlcCartQuickDelBtn{display:flex;align-items:center;gap:6px;padding:9px 12px;border-radius:22px;color:#fff;font-size:13px;font-weight:600;cursor:pointer;user-select:none;border:2px solid #fff;white-space:nowrap}
+#jlcCartQuickBar{position:fixed;left:0;bottom:16px;z-index:2147483600;display:flex;align-items:center;gap:8px}
+#jlcCartQuickBtn,#jlcCartQuickDelBtn{display:flex;align-items:center;gap:6px;padding:9px 12px;border-radius:22px;color:#fff;font-size:13px;font-weight:600;cursor:pointer;user-select:none;border:none;white-space:nowrap}
 #jlcCartQuickBtn{background:linear-gradient(135deg,#10b981,#047857);box-shadow:0 6px 20px rgba(5,150,105,.32)}
 #jlcCartQuickDelBtn{background:linear-gradient(135deg,#ef4444,#b91c1c);box-shadow:0 6px 20px rgba(185,28,28,.3)}
 #jlcCartQuickBtn:hover,#jlcCartQuickDelBtn:hover{filter:brightness(1.05)}
 #jlcCartQuickBtn:focus-visible,#jlcCartQuickDelBtn:focus-visible{outline:2px solid #10b981;outline-offset:3px}
 #jlcCartQuickDelBtn.armed{background:linear-gradient(135deg,#f97316,#b45309);box-shadow:0 0 0 3px rgba(251,146,60,.35),0 6px 20px rgba(180,83,9,.35)}
 #jlcCartQuickDelBtn.busy{opacity:.72;cursor:wait}
-#jlcCartQuickDelTip{display:none;align-items:center;padding:7px 12px;border-radius:999px;background:#fff7ed;color:#9a3412;border:1px solid #fdba74;font-size:12px;font-weight:600;line-height:1.45;box-shadow:0 6px 18px rgba(154,52,18,.18);max-width:360px}
+#jlcCartQuickDelTip{display:none;position:absolute;bottom:calc(100% + 10px);left:0;align-items:center;padding:7px 12px;border-radius:999px;background:#fff7ed;color:#9a3412;border:1px solid #fdba74;font-size:12px;font-weight:600;line-height:1.45;box-shadow:0 6px 18px rgba(154,52,18,.18);width:max-content;max-width:calc(100vw - 32px);white-space:nowrap}
 #jlcCartQuickDelTip.show{display:inline-flex}
 #jlcCartQuickDelTip.err{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
 #jlcCartQuickModal{position:fixed;inset:0;z-index:2147483500;background:rgba(15,23,42,.48);display:none;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;backdrop-filter:blur(2px)}
@@ -1985,6 +2631,8 @@ const cartQuickAddInit = () => {
 .jlc-qa-btn.primary:hover:not(:disabled){filter:brightness(1.05)}
 .jlc-qa-btn.ghost{background:#fff;border-color:#d1d5db;color:#374151}
 .jlc-qa-btn.ghost:hover:not(:disabled){background:#f3f4f6}
+/* Qmsg 提示框提到最上层，避免被拼团面板毛玻璃遮罩挡住 */
+.qmsg.qmsg-wrapper{z-index:2147483647 !important}
 `;
     document.documentElement.appendChild(style);
 
