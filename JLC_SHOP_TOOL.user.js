@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JLC_SHOP_TOOL_@ayiwanlingyi
 // @namespace    https://github.com/ayiwanlingyi/JLC_SHOP_TOOL
-// @version      2026.12.24.1944
+// @version      2026.12.24.2000
 // @downloadURL  https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @updateURL    https://raw.githubusercontent.com/ayiwanlingyi/JLC_SHOP_TOOL/main/JLC_SHOP_TOOL.user.js
 // @description  JLC_SHOP_TOOL_2026 - 自动领券 + 购物车满减 + 拼团链接助手
@@ -24,7 +24,7 @@
 (async function() {
     'use strict';
     
-    const __version = 'Version 2026.12.24_1944';
+    const __version = 'Version 2026.12.24_2000';
     
     const PIN_SERVER_PROTOCOL = 'http';
     const PIN_SERVER_IP = '113.46.156.4';
@@ -1723,7 +1723,7 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
       <select id="jlcPinSelect" class="jlc-pin-select">
         <option value="__refresh__">刷新</option>
       </select>
-      <span id="jlcPinStats" class="jlc-pin-stats">72小时IP <b>8</b>　72小时ID <b>12</b></span>
+      <span id="jlcPinStats" class="jlc-pin-stats">72小时内使用过此功能的IP <b>8</b>　72小时内使用过的用户数 <b>12</b></span>
     </div>
     <div id="jlcPinBody" class="jlc-pin-body"><div class="jlc-pin-empty">选择名称查看链接列表</div></div>
     <div class="jlc-pin-foot">
@@ -1800,7 +1800,7 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
             el.classList.add('expired');
             el.title = `服务器到期日期：${pinFormatDate(target)}（已到期）`;
         } else {
-            el.textContent = `服务器停机倒计时：${days} 天`;
+            el.textContent = `服务器停机倒计时：${days} 天, 此功能到期下线`;
             el.classList.remove('expired');
             el.title = `服务器到期日期：${pinFormatDate(target)}`;
         }
@@ -1811,8 +1811,8 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
         if (!obj) return;
         if (typeof obj.remain === 'number') pinRemainLeft = obj.remain;
         if (pinStats) {
-            pinStats.innerHTML = '72小时IP <b>' + (obj.ip72 != null ? obj.ip72 : '-') +
-                '</b>　72小时ID <b>' + (obj.id72 != null ? obj.id72 : '-') + '</b>';
+            pinStats.innerHTML = '72小时内使用过此功能的IP <b>' + (obj.ip72 != null ? obj.ip72 : '-') +
+                '</b>　72小时内使用过的用户数 <b>' + (obj.id72 != null ? obj.id72 : '-') + '</b>';
         }
         if (pinRemain) {
             const n = obj.remain != null ? obj.remain : '-';
@@ -2010,7 +2010,7 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
         pinPanel.classList.add('open');
         
         pinRemainLeft = null;
-        if (pinStats) pinStats.innerHTML = '72小时IP <b>0</b>　72小时ID <b>0</b>';
+        if (pinStats) pinStats.innerHTML = '72小时内使用过此功能的IP <b>0</b>　72小时内使用过的用户数 <b>0</b>';
         if (pinRemain) {
             pinRemain.innerHTML = '剩余 <b>-</b> 次';
             pinRemain.classList.remove('low');
@@ -2133,12 +2133,37 @@ a.jlc-cd-tag.grey:hover{background:#d1d5db;color:#374151}
 
 
 
+
 const CART_QUICK_API = 'https://cart-api.szlcsc.com/cart/quick';
 const CART_QUICK_UPDATE_API = 'https://cart-api.szlcsc.com/cart/update';
 const CART_QUICK_DELETE_API = 'https://cart-api.szlcsc.com/cart/delete';
-const cartQuickState = { busy: false, cancel: false, reloadTimer: 0, last: null };
+const cartQuickState = { busy: false, cancel: false, reloadTimer: 0, last: null, hint: '' };
 const cartQuickDelState = { busy: false, armed: false, timer: 0 };
+const cartQuickDefault = { seq: 0, lastText: '' };
 const cartQuickSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const cartQuickItemQty = (item) => {
+    if (!item) return 0;
+    const n = Number(item.productNumber);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const ratioRaw = Number(item.splitRatio) || Number(item.convesionRatio) || 1;
+    const ratio = ratioRaw > 0 ? ratioRaw : 1;
+    const qty = n * ratio;
+    return Number.isFinite(qty) && qty > 0 ? Math.round(qty) : 0;
+};
+
+const cartQuickSelectedText = (items) => {
+    const lines = [];
+    (items || []).forEach((item) => {
+        if (!cartDealItemSelected(item)) return;
+        const code = String(item && item.productCode != null ? item.productCode : '').trim().toUpperCase();
+        if (!code) return;
+        const qty = cartQuickItemQty(item);
+        if (!qty) return;
+        lines.push(code + '\t' + qty);
+    });
+    return lines.join('\n');
+};
 
 const cartQuickGetCartCode = () => {
     const pick = (raw) => {
@@ -2278,7 +2303,7 @@ const cartQuickUpdatePreview = () => {
     if (!ta || !pv) return null;
     const parsed = cartQuickParse(ta.value);
     if (!ta.value.trim()) {
-        pv.textContent = '等待粘贴编号和数量…';
+        pv.textContent = cartQuickState.hint || '等待粘贴编号和数量…';
         pv.className = 'jlc-qa-preview';
         return parsed;
     }
@@ -2416,16 +2441,47 @@ const cartQuickAppendResult = (r, item) => {
 
 const cartQuickAddOpen = () => {
     const modal = document.getElementById('jlcCartQuickModal');
-    if (!modal) return;
+    if (!modal || cartQuickState.busy) return;
     if (cartDealState.open) cartDealClose();
     modal.classList.add('open');
-    cartQuickUpdatePreview();
     const ta = document.getElementById('jlcCartQuickInput');
+    const prev = ta ? ta.value : '';
+    
+    const shouldFill = !prev.trim() || prev === cartQuickDefault.lastText;
+    cartQuickState.hint = shouldFill ? '正在读取购物车已勾选商品…' : '';
+    cartQuickUpdatePreview();
     setTimeout(() => {
         if (!modal.classList.contains('open') || !ta) return;
         ta.focus();
         try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (err) {}
     }, 30);
+    if (!shouldFill || !ta) return;
+    const seq = ++cartQuickDefault.seq;
+    cartDealFetchCart().then((items) => {
+        if (seq !== cartQuickDefault.seq) return;
+        if (!modal.classList.contains('open')) return;
+        
+        if (ta.value.trim() && ta.value !== prev && ta.value !== cartQuickDefault.lastText) {
+            cartQuickState.hint = '';
+            cartQuickUpdatePreview();
+            return;
+        }
+        const text = cartQuickSelectedText(items);
+        cartQuickDefault.lastText = text;
+        ta.value = text;
+        cartQuickState.hint = text ? '' : '购物车当前没有已勾选的商品，可粘贴编号和数量…';
+        cartQuickUpdatePreview();
+        try {
+            ta.focus();
+            ta.setSelectionRange(ta.value.length, ta.value.length);
+        } catch (err) {}
+    }).catch((err) => {
+        if (seq !== cartQuickDefault.seq) return;
+        if (!modal.classList.contains('open')) return;
+        if (ta.value.trim() && ta.value !== prev && ta.value !== cartQuickDefault.lastText) return;
+        cartQuickState.hint = '读取购物车已勾选商品失败：' + ((err && err.message) ? err.message : err) + '；可手动粘贴';
+        cartQuickUpdatePreview();
+    });
 };
 
 const cartQuickAddClose = () => {
@@ -2653,7 +2709,7 @@ const cartQuickAddInit = () => {
     <div class="jlc-qa-head">
       <div>
         <div class="jlc-qa-title">快速加购</div>
-        <div class="jlc-qa-sub">粘贴商品编号和数量（每行一条，支持从 Excel 直接复制两列）</div>
+        <div class="jlc-qa-sub">默认填入购物车已勾选商品的编号和数量（可直接复制分享）；也可粘贴编号和数量（每行一条，支持从 Excel 直接复制两列）</div>
       </div>
       <button id="jlcCartQuickX" class="jlc-qa-x" type="button" title="关闭">×</button>
     </div>
@@ -2709,7 +2765,10 @@ const cartQuickAddInit = () => {
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && modal.classList.contains('open')) cartQuickAddClose();
     });
-    ta.addEventListener('input', cartQuickUpdatePreview);
+    ta.addEventListener('input', () => {
+        cartQuickState.hint = '';
+        cartQuickUpdatePreview();
+    });
     ta.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             e.preventDefault();
